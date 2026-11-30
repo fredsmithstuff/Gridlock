@@ -1,0 +1,148 @@
+<!DOCTYPE html><html lang="en" data-theme="light"><head><meta charset="utf-8"><title>Gridlock</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fffaf1;--card:#efdfc6;--sh:#dccbb0;--ink:#1d1a16;--tile:#ebebea;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1f1b16;--card:#4a3f2f;--sh:#38301f;--ink:#f3e9d8;--tile:#34302a}}
+:root[data-theme="dark"]{--bg:#1c1d20;--card:#34363c;--sh:#26272b;--ink:#ecebe6;--tile:#2b2d32}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:'Chakra Petch',ui-monospace,monospace;font-size:14px}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.card{position:absolute;background:var(--card);box-shadow:6px 6px 0 var(--sh);border-radius:6px;padding:8px 12px}
+button,input,select{font:inherit;color:var(--ink);background:var(--bg);border:2px solid var(--sh);border-radius:6px;padding:5px 9px}
+button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+#me{left:14px;top:calc(14px + env(safe-area-inset-top,0px));font-size:18px;font-weight:700}
+#tm{left:14px;top:calc(70px + env(safe-area-inset-top,0px));font-size:12px}
+#lb{right:14px;top:calc(14px + env(safe-area-inset-top,0px));font-size:12px;max-height:50%;overflow:auto}
+#lb td{padding:2px 5px}.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+#pn{left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));text-align:center;max-width:94vw}
+#pn button{margin:3px}
+#zm{left:14px;bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:6px;padding:0;background:none;box-shadow:none}
+#toast{left:50%;top:70px;transform:translateX(-50%);display:none}
+#sb{left:50%;transform:translateX(-50%);top:calc(14px + env(safe-area-inset-top,0px));display:flex;gap:2px;max-width:46vw;overflow-x:auto;padding:4px 6px}#fd{left:14px;top:calc(110px + env(safe-area-inset-top,0px));font-size:12px;max-width:230px}#fd:empty{display:none}#ov{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;align-items:center;justify-content:center;z-index:5}
+#st{right:14px;bottom:calc(16px + env(safe-area-inset-bottom,0px));display:none;font-size:12px;max-width:260px}
+#st label{display:flex;justify-content:space-between;gap:8px;margin:4px 0;align-items:center}#st input,#st select{width:80px}
+.sw{display:inline-block;width:26px;height:26px;border-radius:6px;margin:3px;cursor:pointer;border:3px solid transparent}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="me" class="card"></div><div id="tm" class="card"></div><div id="lb" class="card"></div>
+<div id="pn" class="card"></div><div id="toast" class="card"></div>
+<div id="zm" class="card"><button onclick="zoom(1.25)">+</button><button onclick="zoom(.8)">−</button><button onclick="center()">◎</button><button onclick="theme()">◐</button><button onclick="help()">?</button><button onclick="$('st').style.display=$('st').style.display=='block'?'none':'block'">⚙</button></div>
+<div id="sb" class="card"></div><div id="fd" class="card"></div><div id="st" class="card"></div><div id="ov"></div>
+<script>
+const $=i=>document.getElementById(i),K=(x,y)=>x+','+y,rnd=n=>Math.floor(Math.random()*n);
+const DEF={gen:10,cap:5,range:3,maxRange:7,vis:6,maxVis:12,bots:14,botEvery:3,neutrals:26,neutralGen:0,metric:'manhattan',startE:2};
+const COLORS=['#4f9dff','#ff6b6b','#3ecf8e','#f5b83d','#a77bf3','#ff8fcf','#2ec4c4','#ff9154','#8a9a3b','#b08968','#d94f9b','#5c6bc0','#e0c341','#26a69a','#c0392b','#7f8c8d'];
+const NAMES=['Vex','Orbit','Nova','Kilo','Zed','Mira','Atlas','Pike','Juno','Rook','Echo','Sable'];
+const cv=$('c'),g=cv.getContext('2d'),T=48;
+let S=null,sel=null,act=null,mode=null,reach=new Map(),view={x:0,y:0,z:1},pc=0,tt;
+const d=(a,b)=>{const x=Math.abs(a.x-b.x),y=Math.abs(a.y-b.y),m=S.cfg.metric;return m=='chebyshev'?Math.max(x,y):m=='euclid'?Math.floor(Math.hypot(x,y)+.01):x+y};
+const mine=()=>S.st.filter(s=>s.o==S.me),at=(x,y)=>S.st.find(s=>s.x==x&&s.y==y),inb=(x,y)=>x>=0&&y>=0&&x<S.w&&y<S.h;
+const seen=(x,y)=>mine().some(s=>d(s,{x,y})<=s.vis),cur=()=>S.st.find(s=>s.id==sel&&s.o==S.me);
+const col=id=>id?S.pl[id].color:'#9d978c';
+function say(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',2600)}
+function save(){try{localStorage.setItem('gridlock-v1',JSON.stringify(S))}catch(e){}}
+function ov(h){$('ov').innerHTML='<div class="card" style="position:static;max-width:340px;text-align:center">'+h+'</div>';$('ov').style.display='flex'}
+function place(o){const c=S.cfg;let p;for(let t=0;t<8&&!p;t++){for(let i=0;i<300;i++){const x=rnd(S.w),y=rnd(S.h);if(!at(x,y)&&S.st.every(s=>d({x,y},s)>(s.o?c.maxRange+1:3))){p={x,y};break}}
+ if(!p){const k=4;S.w+=2*k;S.h+=2*k;S.st.forEach(s=>{s.x+=k;s.y+=k});view.x+=k*T*view.z;view.y+=k*T*view.z}}
+ S.st.push({id:S.nid++,o,x:p.x,y:p.y,e:c.startE,range:c.range,vis:c.vis})}
+function addN(){for(let i=0;i<100;i++){const x=rnd(S.w),y=rnd(S.h);if(!at(x,y)&&S.st.every(s=>d({x,y},s)>2)){S.st.push({id:S.nid++,o:null,x,y,e:1+rnd(3),range:3,vis:3});return}}}
+function newWorld(name,color,cfg){S={v:2,cfg:{...cfg},w:14,h:14,st:[],pl:{},me:'p1',nid:1,last:Date.now(),botLast:Date.now(),over:null};
+ S.pl.p1={name,color,bot:false,alive:true};place('p1');
+ for(let i=0;i<S.cfg.bots;i++){const id='b'+i;S.pl[id]={name:NAMES[i%12]+(i>=12?i:''),color:COLORS.find(c=>!Object.values(S.pl).some(p=>p.color==c))||COLORS[rnd(12)],bot:true,alive:true};place(id)}
+ for(let i=0;i<S.cfg.neutrals;i++)addN();
+ sel=mode=null;reach.clear();$('ov').style.display='none';center();save();ui()}
+function center(){const s=S.st.find(x=>x.id==act&&x.o==S.me)||mine()[0]||S.st[0];act=s.id;view.x=innerWidth/2-(s.x+.5)*T*view.z;view.y=innerHeight/2-(s.y+.5)*T*view.z;draw()}
+function zoom(f,cx=innerWidth/2,cy=innerHeight/2){const nz=Math.min(2.5,Math.max(.4,view.z*f)),r=nz/view.z;view.x=cx-(cx-view.x)*r;view.y=cy-(cy-view.y)*r;view.z=nz;draw()}
+function atk(s,t,n){n=Math.min(n,s.e);if(n<1)return;const u=Math.min(n,Math.max(t.e,1));s.e-=u;t.e=Math.max(0,t.e-u);if(t.o&&S.pl[t.o].bot){const q=S.pl[t.o];q.gr=q.gr||{};q.gr[s.o]=(q.gr[s.o]||0)+u*.3}
+ if(t.e==0){const old=t.o;t.o=s.o;t.range=S.cfg.range;t.vis=S.cfg.vis;
+  lg(S.pl[s.o].name+' captured '+(old?(old==S.me?'your':S.pl[old].name+'’s'):'a neutral')+' station',s.o==S.me||old==S.me);
+  if(old&&!S.st.some(x=>x.o==old)){S.pl[old].alive=false;lg(S.pl[old].name+' was eliminated',1)}}}
+const safe=(x,y,s)=>!S.st.some(t=>t.o&&t.o!=s.o&&t.e>=s.e&&d(t,{x,y})<=t.range);
+function step(s,tg,aw){const sg=aw?-1:1;let b=null,bd=sg*d(s,tg);for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]){const x=s.x+dx,y=s.y+dy;if(inb(x,y)&&!at(x,y)){const v=sg*d({x,y},tg);if(v<bd&&(aw||safe(x,y,s))){bd=v;b={x,y}}}}if(b){s.e--;s.x=b.x;s.y=b.y}}
+/* Utility-based bot AI: each bot has a personality (aggression, greed, defence), remembers who hit it (grudges), scores targets, reinforces threatened sibling stations, flees stronger enemies and hunts the best target. */
+const PERS=[{ag:1.6,gr:.6,df:.5},{ag:.8,gr:1.6,df:.7},{ag:.5,gr:.8,df:1.6},{ag:1.2,gr:1,df:1}];
+const thr=t=>S.st.reduce((a,u)=>a+(u.o&&u.o!=t.o&&u.e>0&&d(u,t)<=u.range?u.e:0),0);
+function bots(){const c=S.cfg;for(const[id,p]of Object.entries(S.pl)){if(!p.bot||!p.alive)continue;p.pr=p.pr||PERS[rnd(4)];p.gr=p.gr||{};const P=p.pr;
+ for(const s of S.st.filter(x=>x.o==id)){if(s.o!=id||s.e<1)continue;const th=thr(s);let best=null,bs=0;
+  for(const t of S.st){if(t.o==id||d(s,t)>s.range)continue;let v=(t.o?1+(p.gr[t.o]||0):1.3*P.gr)+3/(t.e+1)*P.ag+(t.e<=s.e?3:0);if(th>s.e*1.5&&t.e>s.e)v-=2;if(v>bs){bs=v;best=t}}
+  const sib=th==0&&s.e>=2&&S.st.find(t=>t.o==id&&t!=s&&d(s,t)<=s.range&&thr(t)>t.e);
+  if(sib){const n=Math.floor(s.e/2);s.e-=n;sib.e+=n}
+  else if(best&&(best.e<=s.e||s.e>=c.cap||(P.ag>1&&bs>3.5)))atk(s,best,s.e);
+  else if(th>s.e&&P.df>=1){const f=S.st.filter(t=>t.o&&t.o!=id).sort((a,b)=>d(s,a)-d(s,b))[0];if(f)step(s,f,1)}
+  else if(s.range<c.maxRange&&s.e>=3&&rnd(3)==0){s.e--;s.range++}
+  else{const sc=t=>d(s,t)+t.e*.6-(t.o?0:P.gr*2),tg=S.st.filter(t=>t.o!=id).sort((a,b)=>sc(a)-sc(b))[0];if(tg&&s.e>=2+Math.round(P.df))step(s,tg)}}}}
+function tick(){if(!S||S.over)return;const n=Date.now(),c=S.cfg,iv=c.gen*1000;
+ const k=Math.min(Math.floor((n-S.last)/iv),5000);if(k>0){S.last+=k*iv;S.st.forEach(s=>{if((s.o||c.neutralGen)&&s.e<c.cap)s.e=Math.min(c.cap,s.e+k)})}
+ const bi=c.botEvery*1000,b=Math.floor((n-S.botLast)/bi);if(b>0){for(let i=0;i<Math.min(b,40);i++)bots();S.botLast=b>40?n:S.botLast+b*bi}
+ if(k>0||b>0)commit()}
+function commit(){const al=Object.entries(S.pl).filter(([i,p])=>p.alive);
+ if(!S.pl[S.me].alive&&!S.over){ov('<h2>Eliminated</h2><p>You lost your last station.</p><button onclick="respawn()">Start again</button>')}
+ else if(al.length==1&&!S.over){S.over=al[0][0];ov('<h2>'+(S.over==S.me?'You win!':S.pl[S.over].name+' wins')+'</h2><p>Last player standing.</p><button onclick="showStart()">New world</button>')}
+ if(sel&&!S.st.some(s=>s.id==sel))sel=null;if(!S.st.some(s=>s.id==act&&s.o==S.me)){const m=mine()[0];act=m?m.id:null}save();ui();draw()}
+function respawn(){S.pl[S.me].alive=true;place(S.me);sel=mode=null;reach.clear();$('ov').style.display='none';center();commit()}
+function setMode(m){const s=cur();if(!s)return;mode=m==mode?null:m;reach.clear();
+ if(mode=='move'){const q=[[s.x,s.y,0]],seenK=new Set([K(s.x,s.y)]);while(q.length){const[x,y,c]=q.shift();if(c>=s.e)continue;for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]){const a=x+dx,b=y+dy,k=K(a,b);if(inb(a,b)&&!at(a,b)&&!seenK.has(k)){seenK.add(k);reach.set(k,c+1);q.push([a,b,c+1])}}}}
+ ui();draw()}
+function upg(k){const s=cur();if(!s||s.e<1)return;const m=k=='range'?S.cfg.maxRange:S.cfg.maxVis;if(s[k]>=m)return;s.e--;s[k]++;commit()}
+function click(px,py){if(!S||S.over||!S.pl[S.me].alive)return;const sz=T*view.z,x=Math.floor((px-view.x)/sz),y=Math.floor((py-view.y)/sz);if(!inb(x,y))return;
+ const t=at(x,y),s=cur();
+ if(mode&&s&&!(t&&t.o==S.me&&(mode!='transfer'||t==s||d(s,t)>s.range))){if(mode=='move'){if(reach.has(K(x,y))){s.e-=reach.get(K(x,y));s.x=x;s.y=y;mode=null;reach.clear();commit()}else say('Pick a highlighted tile');return}
+  if(t&&t!=s&&seen(x,y)&&d(s,t)<=s.range){if(mode=='attack'){if(t.o==S.me)say('That is your own station');else if(s.e<1)say('No energy');else{atk(s,t,1);commit()}}
+   else{const a=Math.min(Math.floor(+$('amt').value||1),s.e);if(a<1)say('No energy to send');else{s.e-=a;t.e+=a;say('Sent '+a+' energy');commit()}}return}
+  say('Pick a station in range');return}
+ sel=t&&(t.o==S.me||seen(x,y))?t.id:null;if(t&&t.o==S.me)act=t.id;mode=null;reach.clear();ui();draw()}
+function ui(){if(!S)return;sbar();const p=S.pl[S.me];$('me').innerHTML='<span class="dot" style="background:'+p.color+'"></span>'+p.name;
+ const tot={};S.st.forEach(s=>{if(s.o){const t=tot[s.o]||(tot[s.o]={e:0,n:0});t.e+=s.e;t.n++}});
+ const rows=Object.entries(S.pl).map(([id,q])=>({id,q,e:tot[id]?tot[id].e:0,n:tot[id]?tot[id].n:0})).sort((a,b)=>b.q.alive-a.q.alive||b.e-a.e||b.n-a.n);
+ $('lb').innerHTML='<b>Leaderboard</b><table><tr><td></td><td>⚡</td><td>▦</td></tr>'+rows.map(r=>'<tr style="opacity:'+(r.q.alive?1:.4)+';font-weight:'+(r.id==S.me?700:500)+'"><td><span class="dot" style="background:'+r.q.color+'"></span>'+r.q.name+'</td><td>'+r.e+'</td><td>'+r.n+'</td></tr>').join('')+'</table>';
+ const s=S.st.find(x=>x.id==sel),el=$('pn');
+ if(!s){el.innerHTML='Select one of your stations to begin';return}
+ const own=s.o==S.me,c=S.cfg;
+ let h='<b>'+(s.o?S.pl[s.o].name:'Neutral')+'</b> · Energy '+s.e+' · Range '+s.range+'/'+c.maxRange+' · Vision '+s.vis+'/'+c.maxVis+'<br>';
+ if(own)h+='<button onclick="setMode(\'move\')"'+(s.e<1?' disabled':'')+'>'+(mode=='move'?'Cancel move':'Move')+'</button><button onclick="upg(\'range\')"'+(s.e<1||s.range>=c.maxRange?' disabled':'')+'>Range +1</button><button onclick="upg(\'vis\')"'+(s.e<1||s.vis>=c.maxVis?' disabled':'')+'>Vision +1</button><button onclick="setMode(\'attack\')"'+(s.e<1?' disabled':'')+'>'+(mode=='attack'?'Cancel attack':'Attack')+'</button><button onclick="setMode(\'transfer\')"'+(s.e<1?' disabled':'')+'>'+(mode=='transfer'?'Cancel transfer':'Transfer')+'</button>'+(mode=='transfer'?' <input id="amt" type="number" min="1" max="'+s.e+'" value="1" style="width:60px">':'')+(mode?'<br><small>'+({move:'Click a highlighted tile (1 energy per step)',attack:'Click an enemy or neutral station in range (1 energy per hit)',transfer:'Set an amount, then click any station in range'})[mode]+'</small>':'');
+ else h+='<small>Select your own station to attack or send energy here</small>';
+ el.innerHTML=h}
+function draw(){const W=innerWidth,H=innerHeight,r=devicePixelRatio||1;if(cv.width!=Math.round(W*r)||cv.height!=Math.round(H*r)){cv.width=W*r;cv.height=H*r}
+ g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,W,H);if(!S)return;
+ const cs=getComputedStyle(document.documentElement),tile=cs.getPropertyValue('--tile').trim(),z=view.z,sz=T*z,gp=sz*.1,w=sz-gp,pd=gp/2;
+ const vis=new Set(),rng=new Set(),sv=new Set(),ss=S.st.find(s=>s.id==sel);
+ const area=(s,r,set)=>{for(let dx=-r;dx<=r;dx++)for(let dy=-r;dy<=r;dy++){const x=s.x+dx,y=s.y+dy;if(inb(x,y)&&d(s,{x,y})<=r)set.add(K(x,y))}};
+ mine().forEach(s=>area(s,s.vis,vis));if(ss)area(ss,ss.range,rng);const ac=S.st.find(s=>s.id==act&&s.o==S.me);if(ac)area(ac,ac.vis,sv);
+ const x0=Math.max(0,Math.floor(-view.x/sz)),x1=Math.min(S.w,Math.ceil((W-view.x)/sz)),y0=Math.max(0,Math.floor(-view.y/sz)),y1=Math.min(S.h,Math.ceil((H-view.y)/sz));
+ const rr=(x,y,s,c,a)=>{g.globalAlpha=a;g.fillStyle=c;g.beginPath();g.roundRect(x,y,s,s,s*.08);g.fill()};
+ for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const k=K(x,y),px=view.x+x*sz+pd,py=view.y+y*sz+pd;
+  if(!vis.has(k))continue;rr(px,py,w,tile,!ac||sv.has(k)?1:.55);
+  if(sv.has(k)&&!rng.has(k)){g.globalAlpha=.5;g.strokeStyle=col(S.me);g.lineWidth=1.5;g.beginPath();g.roundRect(px,py,w,w,w*.08);g.stroke()}
+  if(rng.has(k))rr(px+w*.1,py+w*.1,w*.8,col(ss.o),.35);
+  if(mode=='move'&&reach.has(k)){rr(px+w*.1,py+w*.1,w*.8,col(S.me),.22);g.globalAlpha=.8;g.fillStyle=cs.getPropertyValue('--ink');g.font='600 '+sz*.25+'px Chakra Petch,monospace';g.textAlign='center';g.fillText(reach.get(k),px+w/2,py+w*.6)}}
+ g.globalAlpha=1;
+ for(const s of S.st){if(s.x<x0||s.x>=x1||s.y<y0||s.y>=y1||!(s.o==S.me||vis.has(K(s.x,s.y))))continue;
+  const px=view.x+s.x*sz+pd,py=view.y+s.y*sz+pd;rr(px+w*.1,py+w*.1,w*.8,col(s.o),1);
+  if(s==ss){g.strokeStyle=cs.getPropertyValue('--ink');g.lineWidth=3;g.beginPath();g.roundRect(px+w*.1,py+w*.1,w*.8,w*.8,w*.07);g.stroke()}
+  if((mode=='attack'||mode=='transfer')&&ss&&s!=ss&&d(ss,s)<=ss.range&&(mode=='transfer'||s.o!=S.me)){g.strokeStyle=mode=='attack'?'#e5383b':'#2a9d5c';g.lineWidth=3;g.beginPath();g.roundRect(px,py,w,w,w*.08);g.stroke()}
+  g.save();g.translate(px+w/2,py+w*.45);const q=w*.17;g.strokeStyle='#111';g.lineWidth=Math.max(1.5,w*.05);g.beginPath();g.moveTo(-q,-q);g.lineTo(q,-q);g.lineTo(q,0);g.quadraticCurveTo(q,q,0,q*1.4);g.quadraticCurveTo(-q,q,-q,0);g.closePath();g.stroke();g.beginPath();g.moveTo(0,-q*.6);g.lineTo(0,q*.8);g.moveTo(-q*.4,0);g.lineTo(q*.4,0);g.stroke();g.restore();
+  g.fillStyle='#111';g.font='700 '+w*.3+'px Chakra Petch,monospace';g.textAlign='left';g.fillText(s.e,px+w*.14,py+w*.84)}
+ g.globalAlpha=1}
+let dr=null;
+cv.onpointerdown=e=>{dr={x:e.clientX,y:e.clientY,vx:view.x,vy:view.y,m:0};cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!dr)return;const dx=e.clientX-dr.x,dy=e.clientY-dr.y;if(Math.hypot(dx,dy)>5)dr.m=1;if(dr.m){view.x=dr.vx+dx;view.y=dr.vy+dy;draw()}};
+cv.onpointerup=e=>{if(dr&&!dr.m)click(e.clientX,e.clientY);dr=null};
+cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.12:.89,e.clientX,e.clientY)};
+addEventListener('resize',draw);addEventListener('keydown',e=>{if(!S||e.target.tagName=='INPUT')return;const k=e.key.toLowerCase();if(k=='escape'&&mode)setMode(mode);else if(k=='tab'){e.preventDefault();const m=mine();if(m.length)pickSt(m[(m.findIndex(s=>s.id==sel)+1)%m.length].id)}else if(k=='m')setMode('move');else if(k=='a')setMode('attack');else if(k=='t')setMode('transfer');else if(k=='r')upg('range');else if(k=='v')upg('vis')});
+function pickSt(id){const s=S.st.find(x=>x.id==id);if(!s)return;sel=act=id;mode=null;reach.clear();view.x=innerWidth/2-(s.x+.5)*T*view.z;view.y=innerHeight/2-(s.y+.5)*T*view.z;ui();draw()}
+function sbar(){const m=mine();$('sb').innerHTML=m.map((s,i)=>'<button onclick="pickSt('+s.id+')" style="'+(s.id==sel?'border-color:var(--ink)':'')+'"><span class="dot" style="background:'+col(S.me)+'"></span>#'+(i+1)+' ⚡'+s.e+'</button>').join('');$('sb').style.display=m.length?'flex':'none';$('fd').innerHTML=(S.log||[]).map(x=>'<div>'+x+'</div>').join('')}
+function lg(m,i){S.log=(S.log||[]).concat(m).slice(-6);if(i)say(m)}
+function theme(){const t=document.documentElement.dataset.theme=='dark'?'light':'dark';document.documentElement.dataset.theme=t;try{localStorage.setItem('gl-theme',t)}catch(e){}draw()}
+function help(){ov('<h2 style="margin:0 0 6px">How to play</h2><p style="text-align:left">• Click one of your stations, then Move, Attack, Transfer or upgrade it.<br>• Energy is your health and your currency. Hit a station to drain it; at 0 it is yours.<br>• You only see tiles inside your stations’ vision. Use the bar at the top (or Tab) to switch between stations you own.<br>• Keys: Tab, M, A, T, R (range), V (vision), Esc.<br>• Eliminate every rival to win.</p><button onclick="$(\'ov\').style.display=\'none\'">Got it</button>')}
+function pick(i){pc=i;document.querySelectorAll('.sw').forEach((s,j)=>s.style.borderColor=j==i?'var(--ink)':'transparent')}
+function showStart(){let saved=null;try{saved=localStorage.getItem('gridlock-v1')}catch(e){}
+ ov('<h2 style="margin:0 0 6px">GRIDLOCK</h2><p>Capture stations. Be the last player standing.</p><input id="nm" maxlength="16" value="Player"><div>'+COLORS.map((c,i)=>'<span class="sw" style="background:'+c+'" onclick="pick('+i+')"></span>').join('')+'</div><br><button onclick="start()">New game</button>'+(saved&&S&&!S.over?' <button onclick="$(\'ov\').style.display=\'none\'">Resume</button>':''));pick(pc)}
+function start(){const n=($('nm').value||'Player').trim().slice(0,16);newWorld(n,COLORS[pc],{...DEF,...(S?S.cfg:{})});help()}
+const FIELDS=[['gen','Energy interval (s)'],['cap','Energy capacity'],['range','Start range'],['maxRange','Max range'],['vis','Start vision'],['maxVis','Max vision'],['botEvery','Bot decision (s)'],['bots','Bots (new game)'],['neutrals','Neutrals (new game)'],['neutralGen','Neutrals generate (0/1)']];
+function buildSet(){$('st').innerHTML='<b>Settings</b>'+FIELDS.map(([k,l])=>'<label>'+l+'<input id="f_'+k+'" type="number" min="0" value="'+S.cfg[k]+'"></label>').join('')+'<label>Range shape<select id="f_metric">'+['manhattan','chebyshev','euclid'].map(m=>'<option'+(S.cfg.metric==m?' selected':'')+'>'+m+'</option>').join('')+'</select></label><button onclick="applySet()">Apply</button>'}
+function applySet(){FIELDS.forEach(([k])=>{const v=+$('f_'+k).value;if(!isNaN(v))S.cfg[k]=v});S.cfg.metric=$('f_metric').value;save();say('Settings applied');draw()}
+try{const t=localStorage.getItem('gl-theme');if(t)document.documentElement.dataset.theme=t;const j=localStorage.getItem('gridlock-v1');if(j)S=JSON.parse(j);if(S&&S.v!=2)S=null}catch(e){S=null}
+if(S){buildSet();center();ui();tick()}else{S=null;showStart()}
+const _nw=newWorld;newWorld=function(a,b,c){_nw(a,b,c);buildSet()};
+setInterval(()=>{if(S){tick();const t=Math.max(0,Math.ceil((S.last+S.cfg.gen*1000-Date.now())/1000));$('tm').textContent='Next energy in '+Math.floor(t/60)+':'+String(t%60).padStart(2,'0')}},500);
+</script></body></html>
